@@ -1,11 +1,10 @@
 {
-  "name": "anything-llm-server",
+  "name": "omniquery-server",
   "version": "1.9.1",
   "description": "Server endpoints to process or create content for chatting",
   "main": "index.js",
   "author": "Timothy Carambat (Mintplex Labs)",
   "license": "MIT",
-  "private": false,
   "engines": {
     "node": ">=18.12.1"
   },
@@ -36,6 +35,7 @@
     "@modelcontextprotocol/sdk": "^1.24.3",
     "@pinecone-database/pinecone": "^2.0.1",
     "@prisma/client": "5.3.1",
+    "@prisma/engines": "5.3.1",
     "@qdrant/js-client-rest": "^1.9.0",
     "@xenova/transformers": "^2.14.0",
     "@zilliz/milvus2-sdk-node": "^2.3.5",
@@ -87,7 +87,6 @@
     "winston": "^3.13.0"
   },
   "resolutions": {
-    "**/graphql-request/form-data": "3.0.4",
     "form-data": "4.0.4"
   },
   "devDependencies": {

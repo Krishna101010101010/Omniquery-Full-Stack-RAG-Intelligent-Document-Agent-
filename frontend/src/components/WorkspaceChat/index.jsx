@@ -34,7 +34,11 @@ export default function WorkspaceChat({ loading, workspace }) {
       setLoadingHistory(false);
     }
     getHistory();
-  }, [workspace, loading]);
+  }, [workspace, loading, threadSlug]);
+
+  useEffect(() => {
+    setEventDelegatorForCodeSnippets();
+  }, []);
 
   if (loadingHistory) return <LoadingChat />;
   if (!loading && !loadingHistory && !workspace) {
@@ -75,8 +79,7 @@ export default function WorkspaceChat({ loading, workspace }) {
       </>
     );
   }
-
-  setEventDelegatorForCodeSnippets();
+  
   return (
     <TTSProvider>
       <DnDFileUploaderProvider workspace={workspace} threadSlug={threadSlug}>

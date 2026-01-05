@@ -47,7 +47,7 @@ function ShowWorkspaceChat() {
       );
     }
     getWorkspace();
-  }, []);
+  }, [slug]);
 
   return (
     <>

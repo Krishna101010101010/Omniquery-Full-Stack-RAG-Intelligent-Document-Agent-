@@ -1,11 +1,10 @@
 {
-  "name": "anything-llm-document-collector",
+  "name": "omniquery-document-collector",
   "version": "1.9.1",
   "description": "Document collector server endpoints",
   "main": "index.js",
   "author": "Timothy Carambat (Mintplex Labs)",
   "license": "MIT",
-  "private": false,
   "engines": {
     "node": ">=18.12.1"
   },

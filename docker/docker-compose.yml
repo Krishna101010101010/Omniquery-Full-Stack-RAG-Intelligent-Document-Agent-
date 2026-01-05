@@ -1,4 +1,4 @@
-name: anythingllm
+name: omniquery
 
 networks:
   anything-llm:
@@ -6,7 +6,7 @@ networks:
 
 services:
   anything-llm:
-    container_name: anythingllm
+    container_name: omniquery
     build:
       context: ../.
       dockerfile: ./docker/Dockerfile

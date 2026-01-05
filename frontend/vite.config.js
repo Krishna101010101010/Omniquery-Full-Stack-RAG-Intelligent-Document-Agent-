@@ -76,7 +76,7 @@ export default defineConfig({
     }
   },
   optimizeDeps: {
-    include: ["@mintplex-labs/piper-tts-web"],
+    include: ["@mintplex-labs/piper-tts-web", "regenerator-runtime"],
     esbuildOptions: {
       define: {
         global: "globalThis"
