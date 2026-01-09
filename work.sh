@@ -44,6 +44,10 @@ while [[ $# -gt 0 ]]; do
       API_BASE="$2"
       shift 2
       ;;
+    --debug)
+      DEBUG="true"
+      shift
+      ;;
     *)
       echo "Unknown option: $1"
       exit 1
@@ -149,19 +153,75 @@ authenticate() {
   read -rs password
   echo ""
   
+  # Test connection first
+  print_info "Testing connection to $API_BASE..."
+  local test_response=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 "$API_BASE/system/check-token" 2>/dev/null || echo "000")
+  if [[ "$test_response" == "000" ]] || [[ "$test_response" == "" ]]; then
+    print_error "Cannot connect to server at $API_BASE"
+    echo ""
+    print_warning "The server appears to be not running."
+    echo ""
+    print_info "To start the server, run one of these commands:"
+    echo "  - Development: cd server && yarn dev"
+    echo "  - Production:  cd server && yarn start"
+    echo "  - Or from root: yarn dev:server"
+    echo ""
+    print_info "Make sure the server is running on port 3001 (or update API_BASE)"
+    return 1
+  fi
+  
   print_info "Authenticating..."
   
-  local response=$(curl -s -c "$SESSION_FILE" -X POST \
+  local json_data=$(python3 -c "
+import sys, json
+data = {'username': sys.argv[1], 'password': sys.argv[2]}
+print(json.dumps(data))
+" "$username" "$password")
+  
+  local http_code=$(curl -s -o /tmp/curl_response_$$ -w "%{http_code}" -c "$SESSION_FILE" -X POST \
     -H "Content-Type: application/json" \
-    -d "{\"username\":\"$username\",\"password\":\"$password\"}" \
+    -d "$json_data" \
     "$API_BASE/request-token")
+  
+  local response=$(cat /tmp/curl_response_$$ 2>/dev/null || echo "")
+  rm -f /tmp/curl_response_$$
+  
+  # Debug: show response if authentication fails
+  if [[ -z "$response" ]]; then
+    print_error "Authentication failed: Empty response from server"
+    print_info "HTTP Status: $http_code"
+    print_info "API Base: $API_BASE"
+    rm -f "$SESSION_FILE"
+    return 1
+  fi
   
   if echo "$response" | grep -q '"valid":true'; then
     print_success "Authentication successful!"
     return 0
   else
-    local error=$(echo "$response" | grep -oP '"message":"\K[^"]+' || echo "Unknown error")
+    local error=$(echo "$response" | python3 -c "
+import sys, json
+try:
+    data = json.load(sys.stdin)
+    msg = data.get('message', 'Unknown error')
+    if not msg or msg == 'Unknown error':
+        # Try to get more info
+        if 'valid' in data and not data.get('valid'):
+            msg = data.get('message', 'Invalid credentials')
+    print(msg)
+except Exception as e:
+    # If not JSON, show raw response (truncated)
+    raw = sys.stdin.read().strip()
+    if len(raw) > 200:
+        raw = raw[:200] + '...'
+    print(f'Invalid response format: {raw}')
+" 2>/dev/null || echo "Unknown error")
+    
     print_error "Authentication failed: $error"
+    if [[ "$OUTPUT_FORMAT" == "json" ]] || [[ -n "${DEBUG:-}" ]]; then
+      print_info "Full response: $response"
+      print_info "HTTP Status: $http_code"
+    fi
     rm -f "$SESSION_FILE"
     return 1
   fi
@@ -176,21 +236,30 @@ list_workspaces() {
   local response=$(api_request "GET" "/v1/workspaces" "" "true")
   
   if echo "$response" | grep -q '"workspaces"'; then
-    echo "$response" | python3 -c "
+    echo "$response" | python3 <<'PYTHON_SCRIPT'
 import sys, json
 data = json.load(sys.stdin)
 workspaces = data.get('workspaces', [])
 if workspaces:
     print(f'\n{len(workspaces)} workspace(s) found:\n')
     for i, ws in enumerate(workspaces, 1):
-        print(f'{i}. {ws[\"name\"]} (slug: {ws[\"slug\"]})')
-    return workspaces
+        print(f'{i}. {ws["name"]} (slug: {ws["slug"]})')
 else:
     print('No workspaces found.')
-    return []
-" 2>/dev/null || {
-    echo "$response" | grep -oP '"name":"\K[^"]+' | nl
-  }
+PYTHON_SCRIPT
+    if [ $? -ne 0 ]; then
+      echo "$response" | python3 -c "
+import sys, json
+try:
+    data = json.load(sys.stdin)
+    workspaces = data.get('workspaces', [])
+    for i, ws in enumerate(workspaces, 1):
+        print(f'{i}. {ws.get(\"name\", \"Unknown\")}')
+except:
+    pass
+" 2>/dev/null | nl
+    fi
+  fi
   echo "$response"
 }
 select_workspace() {
@@ -216,10 +285,10 @@ except:
   echo ""
   echo "Available workspaces:"
   local count=1
-  declare -A workspace_map
+  local workspace_map=""
   while IFS='|' read -r slug name; do
     echo "  $count. $name (slug: $slug)"
-    workspace_map[$count]="$slug"
+    workspace_map="${workspace_map}${count}|${slug}"$'\n'
     ((count++))
   done <<< "$workspace_list"
   echo "  $count. Create new workspace"
@@ -230,13 +299,16 @@ except:
   
   if [[ "$selection" == "$count" ]]; then
     create_workspace
-  elif [[ -n "${workspace_map[$selection]:-}" ]]; then
-    CURRENT_WORKSPACE="${workspace_map[$selection]}"
-    print_success "Selected workspace: $CURRENT_WORKSPACE"
-    return 0
   else
-    print_error "Invalid selection"
-    return 1
+    local selected_slug=$(echo "$workspace_map" | grep "^${selection}|" | cut -d'|' -f2)
+    if [[ -n "$selected_slug" ]]; then
+      CURRENT_WORKSPACE="$selected_slug"
+      print_success "Selected workspace: $CURRENT_WORKSPACE"
+      return 0
+    else
+      print_error "Invalid selection"
+      return 1
+    fi
   fi
 }
 
@@ -250,8 +322,14 @@ create_workspace() {
   fi
   
   print_info "Creating workspace..."
+  local json_data=$(python3 -c "
+import sys, json
+data = {'name': sys.argv[1]}
+print(json.dumps(data))
+" "$workspace_name")
+  
   local response=$(api_request "POST" "/v1/workspace/new" \
-    "{\"name\":\"$workspace_name\"}" "true")
+    "$json_data" "true")
   
   if echo "$response" | grep -q '"workspace"'; then
     CURRENT_WORKSPACE=$(echo "$response" | python3 -c "
@@ -285,8 +363,9 @@ upload_file() {
   
   local filename=$(basename "$file_path")
   local ext="${filename##*.}"
+  local ext_lower=$(echo "$ext" | tr '[:upper:]' '[:lower:]')
   
-  if [[ "${ext,,}" == "zip" ]]; then
+  if [[ "$ext_lower" == "zip" ]]; then
     print_warning "Skipping ZIP file: $filename"
     return 0
   fi
@@ -406,8 +485,14 @@ send_chat() {
     return 1
   fi
   
+  local json_data=$(python3 -c "
+import sys, json
+data = {'message': sys.argv[1], 'mode': sys.argv[2]}
+print(json.dumps(data))
+" "$message" "$mode")
+  
   local response=$(api_request "POST" "/v1/workspace/$CURRENT_WORKSPACE/chat" \
-    "{\"message\":\"$message\",\"mode\":\"$mode\"}" "true")
+    "$json_data" "true")
   
   format_response "$response"
 }
@@ -496,7 +581,8 @@ main() {
   echo ""
   print_info "Would you like to upload documents? (y/n)"
   read -r upload_choice
-  if [[ "${upload_choice,,}" == "y" ]]; then
+  local upload_choice_lower=$(echo "$upload_choice" | tr '[:upper:]' '[:lower:]')
+  if [[ "$upload_choice_lower" == "y" ]]; then
     upload_documents
   fi
   
